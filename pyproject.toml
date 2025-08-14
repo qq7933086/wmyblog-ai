@@ -1,0 +1,10 @@
+[project]
+name = "wmyblog-ai"
+version = "0.1.0"
+description = "AI experiments for wmyblog"
+authors = [{name = "qq7933086"}]
+dependencies = []
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
