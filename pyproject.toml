@@ -12,6 +12,9 @@ dependencies = [
     "torch>=2.13.0",
 ]
 
+[project.scripts]
+rag = "wmyblog_rag.cli:main"
+
 [build-system]
 requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
