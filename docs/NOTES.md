@@ -163,3 +163,12 @@ cd ~/personal_proj/wmyblog-ai && .venv/bin/python -m wmyblog_rag.index >> logs/i
 构建由 Hermes 后台进程托管（proc_1836f666f3d0），完成自动通知。
 
 已知限制补充：FTS trigram 最短 3 字符（见第 8 节）；512 token 截断约 100 字（见第 8 节）。
+
+## 11. 阶段 2 验证结果（全量索引完成，2026-08-31 16:16）
+
+- 四表计数一致：chunks = progress = chunks_vec = chunks_fts = **14252** ✓
+  （article 2421 / comment 8618 / transcript 3213）
+- 库大小 173.7MB，嵌入总耗时 12851s（~0.9s/块），构建期间 3 次 Hermes/网关重启
+  均由断点续跑机制吸收（实际跨 2 个进程会话完成，验证了恢复路径）
+- 抽样 2 块手查原文：文章（Trump 政策 2018）与播客（黑神话 2024-08-30）段落完整、
+  与 JSONL 一致 ✓；两块的 KNN 自查 distance(self)=0、近邻为同文章/同节目相邻块 ✓
