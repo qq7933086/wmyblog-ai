@@ -1,47 +1,7 @@
-# Byte-compiled / optimized / DLL files
-__pycache__/
-*.py[cod]
-*$py.class
-
-# Virtual environment
-venv/
 .venv/
-
-# Jupyter Notebook checkpoints
-.ipynb_checkpoints/
-
-# Data files
-/data/
-*.pkl
-*.bak
-*.json
-*.csv
-
-# Distribution / packaging
-.Python
-dist/
-build/
-*.egg-info/
-
-# VS Code settings
-.vscode/
-
-# VS Code workspace files
-*.code-workspace
-
-# OS files
-.DS_Store
-Thumbs.db
-
-# Logs
-*.log
-
-# Python test cache
-.pytest_cache/
-
-# Ignore secrets
+venv/
+__pycache__/
+*.pyc
+data/*.pkl
+data/index.db
 .env
-
-# Misc
-*.swp
-*.swo
