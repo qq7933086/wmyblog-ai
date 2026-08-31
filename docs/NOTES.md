@@ -1,0 +1,87 @@
+# 阶段 1 执行笔记（数据获取与解析）
+
+> 执行日期：2026-08-31；执行者：DSH（glm-5.3）
+> 本文件记录 pickle 实际结构（计划第 4 节约定）、与计划的差异、验证结果与处理决策。
+
+## 1. pickle 实际结构（pickletools 干跑 + 安全加载核实）
+
+**所有 7 个 pkl 都是 pandas DataFrame pickle**（`pd.to_pickle` 产物）。
+干跑（`scripts/inspect_pkl.py`）确认 GLOBAL 引用全部指向 pandas/numpy 官方模块
+（`pandas.DataFrame`、`pandas.core.internals.managers.BlockManager`、
+`pandas._libs.internals._unpickle_block`、`numpy.ndarray` 等），无恶意代码迹象，
+在安装 pandas 的环境下 `pd.read_pickle` 安全。
+
+| 文件 | shape | 列 | 说明 |
+|---|---|---|---|
+| article.pkl | (340, 4) | id, title, art_date, post | post = 文章 HTML 正文字符串 |
+| comment.pkl | (10848, 9) | md5, comment_date, id, comment, reply, nickname, first_reply_date, latest_reply_date, deleted | id = 文章 id；reply = 博主回复；deleted = 软删除标记 |
+| transcript.pkl | (76, 3) | url, response, status | response = **bytes**，Google Docs 页面原始 HTML |
+| transcript_data.pkl | (80, 3) | 同上 | 76 期是 80 期的子集（url 交集 76），**以本文件为准** |
+| tag.pkl | (22150, 2) | md5, tag | 20641 行 md5 列是**评论的 md5 哈希**，1509 行是播客集名（如 `260717[龙行天下]_…`） |
+| guest.pkl | (325, 10) | comment, reply, nickname, …, id='guestbook' | UDN 访客簿评论（阶段 1 未解析） |
+| guestbook.pkl | (40, 3) | url, response, status | 访客簿 ajax 页面原始 HTML（阶段 1 未解析） |
+
+播客逐字稿正文**不在 DOM 里**，分散在页面多个 `<script>` 的
+`DOCS_modelChunk = {"chunk":[{"ty":"is","ibi":…,"s":"文本"}, …]}` JSON 中，
+需按括号平衡提取 JSON 后拼接各 chunk 的 `s`（`src/wmyblog_rag/parse.py` 的
+`extract_transcript_text`，80/80 期提取成功）。
+集名映射：response 的 url 中 doc-id ↔ `transcript_info.json`（80 项，含 name/id）。
+
+## 2. 与计划描述不符之处（按第 4 节约定记录）
+
+1. **文章数 340，非"约 4500 篇"**。计划第 0 节的"约 4500 篇文章+评论+播客"与实际不符：
+   实际为文章 340 + 评论 10848 + 播客逐字稿 80 期（合计约 1.1 万条记录，"4500"可能
+   曾把评论也算进去了）。语料量级不影响后续阶段（块数约数千）。
+2. **`html/*.html` 在上游仓库根目录**（不在 `data/` 下，sparse checkout 只拉 data/ 时不可见）。
+   其内容与 article.pkl 的 post 列重复（静态站渲染版），且计划已定"数据以 pickle 为准"，
+   解析直接用 post 列，无需检出 html/。
+3. **tag.pkl 的标签不挂在文章上**：挂在评论 md5 / 播客集名上。文章的主题标签实际编码在
+   标题的【】中（如【防空】【當前新聞】），articles.jsonl 的 tags 字段从标题提取。
+4. 阶段 1 需要提前引入 **pandas 依赖**（计划把加依赖放在阶段 2；pkl 是 DataFrame，
+   不装 pandas 无法反序列化）。
+5. 评论的博主回复（reply 列）有语义价值，计划字段无 reply → 以 `[博主回复]` 标记
+   追加进 content 字段，保持 4 字段结构。
+6. 计划未提的文件：`ct_article/`（199 个 html，对应 id_dict.json 199 项 UDN↔中时 id
+   映射，疑为中时部落格时期文章）、`cntimes_data.zip`、`annotation_date.json`
+   （803 条"后注"日期）、`correction.json`（13 篇正文勘误）、`podcast_url.json`（80 期 mp3）。
+   均未纳入阶段 1 解析，留待后续阶段评估。
+7. 数据日期范围到 **2026-08**（博客仍在更新中）。
+
+## 3. 处理决策
+
+- 文章 url 采用镜像站格式 `https://wmyblog.site/html/{id}.html`（与上游 rss.xml 一致；
+  原始出处为 `https://blog.udn.com/MengyuanWang/{id}`）。
+- comments.jsonl 滤除 `deleted=True` 且跳过评论与回复全空的行（10848 → 9871 条）。
+- transcripts.jsonl 的 episode = 集名 key（如 `170906[八方论谈]`），title 取 name 中
+  《》内文字，date 由 key 前 6 位 YYMMDD 解析；segments 按空行分段，
+  `<h2>` 段转 `## 标题`（markdown 式，衔接阶段 2 按标题分块），"说话人 mm:ss"
+  时间戳行保留在段首。
+
+## 4. 验证结果（计划阶段 1 标准）
+
+**--stats 输出**（`.venv/bin/python -m wmyblog_rag.parse --stats`）：
+
+```
+文章: 340 篇，正文总字数 1,292,641
+  日期范围: 2014-07-21 14:25 ~ 2026-08-08 05:50
+评论: 9871 条（含博主回复，已滤除 deleted）
+播客逐字稿: 80 期，共 10154 段，总字数 1,704,287
+```
+
+**JSONL 行数核对**：articles.jsonl 340 行 = 文章数 ✓；comments.jsonl 9871 行 = 存留评论数 ✓；
+transcripts.jsonl 80 行 = 期数 ✓；三文件逐行 `json.loads` 全部合法 ✓。
+
+**抽样 3 篇目检**（最早/最新/随机，正文完整性人工核对）：
+
+| 抽样 | 文章 | 日期 | 目检结论 |
+|---|---|---|---|
+| 最早 | 【防空】【當前新聞】對MH17事件之分析（id=108908611） | 2014-07-21 | 1998 字 5 段，开头"马航MH17班机被苏制Buk导弹撃落…"、结尾完整句收束，无残留标签/实体，段落结构保留 ✓ |
+| 最新 | 望"世界對白"早日康復（id=191959809） | 2026-08-08 | 160 字 2 段（短公告+后注），内容完整 ✓ |
+| 随机 | 【宣佈】哀悼朱雲漢院士（id=178299171） | 2023-02-07 | 清洗后仅 13 字，已对照原始 post（53 字符，正文即一句"台灣僅有的國際級社科學者。"），确认原文即如此短，非清洗丢失 ✓ |
+
+## 5. 环境备注
+
+- 本执行环境 **/tmp 在 bash 调用间不持久**，计划命令中的 `/tmp/wmyblog-upstream`
+  改为 clone 到仓库内 `.upstream/wmyblog`（已加入 .gitignore，可随时删除重建）。
+- `~/.cache/uv` 只读，需 `export UV_CACHE_DIR=/tmp/uv-cache` 后再 `uv add/sync`。
+- 解析产物 `data/*.jsonl` 不提交（计划约定仓库只进生成代码），已加入 .gitignore。
