@@ -1,5 +1,4 @@
 # 阶段 1 执行笔记（数据获取与解析）
-
 > 执行日期：2026-08-31；执行者：DSH（glm-5.3）
 > 本文件记录 pickle 实际结构（计划第 4 节约定）、与计划的差异、验证结果与处理决策。
 
@@ -85,3 +84,82 @@ transcripts.jsonl 80 行 = 期数 ✓；三文件逐行 `json.loads` 全部合�
   改为 clone 到仓库内 `.upstream/wmyblog`（已加入 .gitignore，可随时删除重建）。
 - `~/.cache/uv` 只读，需 `export UV_CACHE_DIR=/tmp/uv-cache` 后再 `uv add/sync`。
 - 解析产物 `data/*.jsonl` 不提交（计划约定仓库只进生成代码），已加入 .gitignore。
+
+# 阶段 2 执行笔记（索引构建）
+
+> 执行日期：2026-08-31；执行者：DSH（glm-5.3）
+> 分块 14252 块（article 2421 / comment 8618 / transcript 3213，`chunk.py --stats` 验证），
+> 本阶段实测嵌入速度、选定模型、建库 `data/index.db`。
+
+## 6. 嵌入模型选型（bench_embed.py 实测，触发计划降级条款）
+
+**本机硬件**：Intel i5-4210U（2014 年双核四线程 1.7GHz 低压 CPU），内存 3.8Gi
+（运行期 available ≈1.7Gi，swap 1Gi 已用 0.6Gi）。
+
+| 模型 | 实测结果 |
+|---|---|
+| BAAI/bge-small-zh-v1.5 | 加载 4s，维度 512，**860ms/块**（batch 8，128 块实测），峰值 RSS 743MiB |
+| BAAI/bge-m3 | **未跑完基准即判定不可行**（见下），不实测编码速度 |
+
+bge-m3 判定依据：① fp32 权重 2.27Gi > 运行期 available 1.7Gi，加载必 OOM
+（下载也未完成即中断）；② 参数量 560M 是 small（24M）的 23 倍，按 small 的
+860ms/块 粗估 >15s/块，14252 块需 40+ 小时。**按计划">50ms/块 降级"约定选
+bge-small-zh-v1.5**。
+
+调优实测：batch 8→32 无显著差异，torch 线程 2→4 仅快 10%（979→874ms/块）——
+瓶颈是 CPU 算力本身，均不值得引入配置，保持默认。
+
+## 7. 与计划的差异与决策
+
+1. `index.py` 的 `DEFAULT_MODEL` 由计划的 bge-m3 落定为 **bge-small-zh-v1.5**
+   （降级理由见上节）。
+2. **HF 模型缓存固化在仓库内 `.hf-cache`**：本机 `~/.cache` 只读（同 uv-cache 问题），
+   `index.py:load_model` 内 `os.environ.setdefault("HF_HOME", 仓库/.hf-cache)`，
+   在 import sentence-transformers 之前设置；阶段 3 `retrieve.py` 应复用 `load_model`。
+3. sentence-transformers 6.0.1 中 `get_sentence_embedding_dimension` 已改名
+   `get_embedding_dimension`（FutureWarning），代码用新名。
+4. 全量索引约 **3.7 小时**（14252 块 × 0.87s），`index.py` 增加每 20 批
+   （640 块）一次的进度打印。
+
+## 8. 已知限制（供阶段 3 设计参考）
+
+- **FTS5 trigram 的最短查询限制**：查询串须 ≥3 字符才有 trigram 可匹配。
+  实测冒烟库中 `芯片`/`导弹`（2 字）命中 0，`乌克兰`/`Buk`（≥3 字符）正常命中。
+  阶段 3 FTS 检索传完整问句（≥3 字）不受影响，但应避免对 2 字关键词做精确匹配依赖。
+- vec0 虚表（TEXT 主键声明）不可直接 `select rowid`，点查用 `where chunk_id = ?`。
+- bge-small-zh-v1.5 的 max_seq_length=512：块文本超 512 token 尾部被截断
+  （块目标 600 字 ≈ 600+ token，实际截断约 100 字）。检索质量影响待阶段 3 评估，
+  若有问题可考虑减小块目标或改用支持长序列的模型（换机器后 bge-m3 仍是首选）。
+- KNN 自洽验证通过：块以自身向量为查询时 distance=0，最近邻为同文章相邻块
+  （重叠 100 字的设计在向量空间可观测生效）。
+
+## 9. 验证结果（计划阶段 2 标准）
+
+（索引构建完成后填写）
+
+
+## 10. 断点续跑与全量构建（Hermes 接手补充，2026-08-31）
+
+`index.py` 已加断点续跑（原计划的"后台构建随会话退出被杀"教训）：
+
+- **progress 表**：chunk_id 主键 + done_at；每批（32 块）INSERT 后立即 commit
+- 启动时读 progress 跳过已完成块；`--rebuild` 清库重来（默认续跑）
+- 三连测通过：40 → 跳40写40 → 跳80写40，四表（chunks/progress/vec/fts）计数一致
+- schema 全部 `CREATE TABLE IF NOT EXISTS`（续跑不撞表）；meta 每次全量覆盖
+
+**监控进度**：
+```bash
+tail -f ~/personal_proj/wmyblog-ai/logs/index_build.log
+# 或查库：
+sqlite3 data/index.db "select count(*) from progress"   # 需先 load sqlite_vec 扩展
+```
+
+**中断后恢复**（同一命令直接重跑）：
+```bash
+cd ~/personal_proj/wmyblog-ai && .venv/bin/python -m wmyblog_rag.index >> logs/index_build.log 2>&1
+```
+
+实测 ~1.1s/块 × 14132 块 ≈ **4.3 小时**（今日 11:58 启动，预计 16:15 前后完成）。
+构建由 Hermes 后台进程托管（proc_1836f666f3d0），完成自动通知。
+
+已知限制补充：FTS trigram 最短 3 字符（见第 8 节）；512 token 截断约 100 字（见第 8 节）。

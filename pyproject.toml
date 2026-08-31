@@ -4,12 +4,26 @@ version = "0.1.0"
 description = "AI experiments for wmyblog"
 authors = [{name = "qq7933086"}]
 dependencies = [
+    "openai>=3.6.0",
     "pandas>=3.0.5",
+    "rich>=15.0.0",
+    "sentence-transformers>=6.0.1",
+    "sqlite-vec>=0.1.9",
+    "torch>=2.13.0",
 ]
 
 [build-system]
 requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
+
+# torch 固定用 CPU 轮子（本机无 GPU，默认 PyPI 的 torch 会连带数 GB CUDA 依赖）
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
 
 [tool.setuptools]
 package-dir = {"" = "src"}
